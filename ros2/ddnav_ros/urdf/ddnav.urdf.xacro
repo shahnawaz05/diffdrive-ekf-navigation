@@ -1,0 +1,168 @@
+<?xml version="1.0"?>
+<!-- The same robot as ddnav.robot.DiffDrive: 0.05 m wheels, 0.30 m track, 0.20 m footprint radius,
+     72 beam lidar and a yaw gyro. gz:=fortress for ROS 2 Humble, gz:=harmonic for Jazzy. -->
+<robot name="ddnav" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="gz" default="fortress"/>
+  <xacro:property name="gz" value="$(arg gz)"/>
+  <xacro:property name="lib" value="${'ignition-gazebo-' if gz == 'fortress' else 'gz-sim-'}"/>
+  <xacro:property name="ns" value="${'ignition::gazebo::systems::' if gz == 'fortress' else 'gz::sim::systems::'}"/>
+
+  <xacro:property name="wheel_r" value="0.05"/>
+  <xacro:property name="track" value="0.30"/>
+  <xacro:property name="body_r" value="0.20"/>
+  <xacro:property name="body_h" value="0.15"/>
+
+  <xacro:macro name="cyl_inertia" params="m r h">
+    <inertia ixx="${m * (3 * r * r + h * h) / 12}" ixy="0" ixz="0"
+             iyy="${m * (3 * r * r + h * h) / 12}" iyz="0" izz="${m * r * r / 2}"/>
+  </xacro:macro>
+
+  <link name="base_footprint"/>
+
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 ${body_h / 2}"/>
+      <geometry><cylinder radius="${body_r}" length="${body_h}"/></geometry>
+      <material name="teal"><color rgba="0.02 0.59 0.41 1"/></material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${body_h / 2}"/>
+      <geometry><cylinder radius="${body_r}" length="${body_h}"/></geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0 0 ${body_h / 2}"/>
+      <mass value="8.0"/>
+      <xacro:cyl_inertia m="8.0" r="${body_r}" h="${body_h}"/>
+    </inertial>
+  </link>
+  <joint name="base_joint" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+    <origin xyz="0 0 ${wheel_r}"/>
+  </joint>
+
+  <xacro:macro name="wheel" params="side y">
+    <link name="${side}_wheel">
+      <visual>
+        <origin rpy="${pi / 2} 0 0"/>
+        <geometry><cylinder radius="${wheel_r}" length="0.03"/></geometry>
+        <material name="black"><color rgba="0.1 0.1 0.1 1"/></material>
+      </visual>
+      <collision>
+        <origin rpy="${pi / 2} 0 0"/>
+        <geometry><cylinder radius="${wheel_r}" length="0.03"/></geometry>
+      </collision>
+      <inertial>
+        <mass value="0.4"/>
+        <xacro:cyl_inertia m="0.4" r="${wheel_r}" h="0.03"/>
+      </inertial>
+    </link>
+    <joint name="${side}_wheel_joint" type="continuous">
+      <parent link="base_link"/>
+      <child link="${side}_wheel"/>
+      <origin xyz="0 ${y} 0"/>
+      <axis xyz="0 1 0"/>
+    </joint>
+  </xacro:macro>
+  <xacro:wheel side="left" y="${track / 2}"/>
+  <xacro:wheel side="right" y="${-track / 2}"/>
+
+  <xacro:macro name="caster" params="name x">
+    <link name="${name}">
+      <collision><geometry><sphere radius="0.025"/></geometry></collision>
+      <visual><geometry><sphere radius="0.025"/></geometry></visual>
+      <inertial><mass value="0.05"/><inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/></inertial>
+    </link>
+    <joint name="${name}_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="${name}"/>
+      <origin xyz="${x} 0 -0.025"/>
+    </joint>
+    <gazebo reference="${name}">
+      <mu1>0.0</mu1>
+      <mu2>0.0</mu2>
+    </gazebo>
+  </xacro:macro>
+  <xacro:caster name="caster_front" x="0.14"/>
+  <xacro:caster name="caster_back" x="-0.14"/>
+
+  <link name="lidar_link">
+    <visual><geometry><cylinder radius="0.04" length="0.05"/></geometry></visual>
+    <inertial><mass value="0.1"/><inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/></inertial>
+  </link>
+  <joint name="lidar_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="lidar_link"/>
+    <origin xyz="0 0 ${body_h + 0.03}"/>
+  </joint>
+
+  <link name="imu_link">
+    <inertial><mass value="0.01"/><inertia ixx="1e-6" ixy="0" ixz="0" iyy="1e-6" iyz="0" izz="1e-6"/></inertial>
+  </link>
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+  </joint>
+
+  <!-- sensors: same beam layout as ddnav.sensors.Lidar (72 beams from -pi, 5 degree spacing) -->
+  <gazebo reference="lidar_link">
+    <sensor name="lidar" type="gpu_lidar">
+      <topic>scan</topic>
+      <update_rate>20</update_rate>
+      <always_on>true</always_on>
+      <visualize>false</visualize>
+      <xacro:if value="${gz == 'fortress'}"><ignition_frame_id>lidar_link</ignition_frame_id></xacro:if>
+      <xacro:unless value="${gz == 'fortress'}"><gz_frame_id>lidar_link</gz_frame_id></xacro:unless>
+      <ray>
+        <scan><horizontal>
+          <samples>72</samples><resolution>1</resolution>
+          <min_angle>-3.141593</min_angle><max_angle>3.054326</max_angle>
+        </horizontal></scan>
+        <range><min>0.12</min><max>8.0</max><resolution>0.01</resolution></range>
+        <noise><type>gaussian</type><mean>0.0</mean><stddev>0.01</stddev></noise>
+      </ray>
+    </sensor>
+  </gazebo>
+
+  <gazebo reference="imu_link">
+    <sensor name="imu" type="imu">
+      <topic>imu</topic>
+      <update_rate>100</update_rate>
+      <always_on>true</always_on>
+      <xacro:if value="${gz == 'fortress'}"><ignition_frame_id>imu_link</ignition_frame_id></xacro:if>
+      <xacro:unless value="${gz == 'fortress'}"><gz_frame_id>imu_link</gz_frame_id></xacro:unless>
+      <imu><angular_velocity><z>
+        <noise type="gaussian"><mean>0</mean><stddev>0.005</stddev>
+          <bias_mean>0.0005</bias_mean><bias_stddev>0.0002</bias_stddev></noise>
+      </z></angular_velocity></imu>
+    </sensor>
+  </gazebo>
+
+  <gazebo>
+    <plugin filename="${lib}diff-drive-system" name="${ns}DiffDrive">
+      <left_joint>left_wheel_joint</left_joint>
+      <right_joint>right_wheel_joint</right_joint>
+      <wheel_separation>${track}</wheel_separation>
+      <wheel_radius>${wheel_r}</wheel_radius>
+      <max_linear_acceleration>1.5</max_linear_acceleration>
+      <max_velocity>0.6</max_velocity>
+      <topic>cmd_vel</topic>
+      <odom_topic>odom</odom_topic>
+      <tf_topic>tf</tf_topic>
+      <frame_id>odom</frame_id>
+      <child_frame_id>base_footprint</child_frame_id>
+      <odom_publish_frequency>20</odom_publish_frequency>
+    </plugin>
+    <plugin filename="${lib}joint-state-publisher-system" name="${ns}JointStatePublisher">
+      <topic>joint_states</topic>
+    </plugin>
+    <!-- ground truth, used only by the simulated marker detector and for scoring -->
+    <plugin filename="${lib}odometry-publisher-system" name="${ns}OdometryPublisher">
+      <odom_frame>map</odom_frame>
+      <robot_base_frame>base_footprint</robot_base_frame>
+      <odom_topic>ground_truth</odom_topic>
+      <dimensions>2</dimensions>
+      <odom_publish_frequency>20</odom_publish_frequency>
+    </plugin>
+  </gazebo>
+</robot>
